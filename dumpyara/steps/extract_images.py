@@ -26,6 +26,24 @@ from dumpyara.utils.partitions import (
 )
 
 
+def extract_fsg(output_path: Path):
+    """Extract fsg.mbn, a plain ext2 image shipped inside the radio partition."""
+    fsg = output_path / "radio" / "fsg.mbn"
+    if not fsg.is_file():
+        return
+
+    LOGI("Extracting fsg.mbn")
+
+    try:
+        unpack_sevenzip(str(fsg), str(output_path / "radio" / "fsg"))
+    except CalledProcessError as e:
+        LOGE("Error extracting fsg.mbn")
+        LOGE(f"{e.output.decode('UTF-8', errors='ignore')}")
+        return
+
+    fsg.unlink()
+
+
 def extract_images(raw_images_path: Path, output_path: Path):
     """
     Extract the raw images.
@@ -60,3 +78,5 @@ def extract_images(raw_images_path: Path, output_path: Path):
 
         if partition_type in (RAW, BOOTIMAGE):
             copyfile(image_path, output_path / f"{partition}.img", follow_symlinks=True)
+
+    extract_fsg(output_path)
