@@ -6,13 +6,14 @@
 from importlib.util import find_spec
 from pathlib import Path
 from sebaubuntu_libs.liblogging import LOGI
-from sebaubuntu_libs.libreorder import strcoll_files_key
 from shutil import which
 
 from dumpyara.lib.libsevenzip import SEVEN_ZIP_EXECUTABLE, P7ZIP_EXECUTABLE
-from dumpyara.utils.files import get_recursive_files_list, rmtree_recursive
+from dumpyara.utils.files import rmtree_recursive
+from dumpyara.utils.props import DeviceInfo
 from dumpyara.steps.extract_archive import extract_archive
 from dumpyara.steps.extract_images import extract_images
+from dumpyara.steps.generate_info import generate_info
 from dumpyara.steps.prepare_images import prepare_images
 
 _HAS_FIRMWARE_PARSERS = find_spec("firmware_parsers") is not None
@@ -27,8 +28,8 @@ if not _HAS_FIRMWARE_PARSERS:
     REQUIRED_TOOLS["android-sdk-libsparse-utils or platform-utils"] = ["simg2img"]
 
 
-def dumpyara(file: Path, output_path: Path, debug: bool = False):
-    """Dump an Android firmware."""
+def dumpyara(file: Path, output_path: Path, debug: bool = False) -> DeviceInfo:
+    """Dump an Android firmware and return the device information it carries."""
 
     # Temporary directories
     extracted_archive_path = output_path / "temp_extracted_archive"
@@ -64,19 +65,8 @@ def dumpyara(file: Path, output_path: Path, debug: bool = False):
         assert (output_path / "system").exists(), "System folder doesn't exist"
         assert len(list((output_path / "system").iterdir())) > 0, "System folder is empty"
 
-        LOGI("Step 4 - Finalizing")
-        # Update files list
-        files_list = sorted(
-            get_recursive_files_list(output_path, relative=True), key=strcoll_files_key
-        )
-
-        # Create all_files.txt
-        LOGI("Creating all_files.txt")
-        (output_path / "all_files.txt").write_text(
-            "\n".join([str(file) for file in files_list]) + "\n", encoding="utf-8"
-        )
-
-        return output_path
+        LOGI("Step 4 - Generating dump information")
+        return generate_info(output_path)
     finally:
         if not debug:
             # Remove temporary directories if they exist
