@@ -48,6 +48,22 @@ python -m dumpyara <path to OTA file>
 - [extract_android_ota_payload](https://github.com/erfanoabdi/extract_android_ota_payload): cyxx and erfanoabdi
 - sdat2img: xpirt
 
+### AndroidDumps/dumpyara
+
+The build property resolution chains, the `board-info.txt` contents, the
+download mirror handling and the GitHub publishing scheme are derived from
+[`dumpyara.sh`](https://github.com/AndroidDumps/dumpyara), originally written by
+**ShivamKumarJha** in 2019 and developed since by:
+
+Ahmed Harhash, Akhil Narang, Akianonymus, Antonino Scordino, ant, Atman,
+Bartłomiej Rudecki, Calyx Hikari, carlitros900, Daniel Jacob Chittoor,
+dodyirawan85, Enes Sastim, Erfan Abdi, GhostMaster69-dev, HeroBuxx,
+kacskrz, Kacper Skrzypek, Michael Benedict, Nolen Johnson, Omkar Chandorkar,
+OneNormalUsername, Orjon, R-L-T-Y, Sagar Shah, Sebastiano Barezzi, Secondarian,
+ShivamKumarJha, Tadi, TH779, Vachounet, zainarbani
+
+That work carries no licence, so it is credited here rather than relicensed.
+
 ## License
 
 ```
