@@ -79,6 +79,7 @@ PARTITIONS = {
     "preload": FILESYSTEM,
     "preload_common": FILESYSTEM,
     "product_h": FILESYSTEM,
+    "radio": FILESYSTEM,
     "reserve": FILESYSTEM,
     "special_preload": FILESYSTEM,
     "systemex": FILESYSTEM,
