@@ -13,12 +13,34 @@ from typing import Dict, List, Optional, Sequence, Tuple
 # binary padding, so decoding is done leniently.
 _PROP_ENCODING = "UTF-8"
 
+# Values vendors leave in place of a real identity. MediaTek reference firmware
+# in particular ships "Unknown" and "alps" for the device and manufacturer, and
+# taking them at face value hides the properties that do identify the device.
+# Matching is exact, so a genuine value such as "generic_x86-user" is kept.
+PLACEHOLDER_VALUES = frozenset(
+    {
+        "unknown",
+        "alps",
+        "generic",
+        "oem",
+        "none",
+        "null",
+        "default",
+        "undefined",
+    }
+)
+
 _INVALID_REF_CHARS = re_compile(r"[^A-Za-z0-9._-]+")
 _INVALID_TOPIC_CHARS = re_compile(r"[^a-z0-9-]+")
 
 # GitHub rejects topics longer than this, and allows at most 20 of them.
 MAX_TOPIC_LENGTH = 35
 MAX_TOPICS = 20
+
+
+def is_placeholder(value: str) -> bool:
+    """Return whether a property value stands in for a real one."""
+    return value.strip().lower() in PLACEHOLDER_VALUES
 
 
 def parse_prop_file(path: Path) -> Dict[str, str]:
@@ -77,20 +99,28 @@ class PropStore:
         """Expand a glob relative to the dump root, in a stable order."""
         return sorted(file for file in self.path.glob(pattern) if file.is_file())
 
-    def find(self, prop: str, patterns: Sequence[str]) -> Optional[str]:
-        """Return the first value of ``prop`` across ``patterns``, in order."""
+    def find(
+        self, prop: str, patterns: Sequence[str], skip_placeholders: bool = True
+    ) -> Optional[str]:
+        """Return the first value of ``prop`` across ``patterns``, in order.
+
+        Placeholder values are skipped by default so that resolution continues
+        to a property that actually identifies the device.
+        """
         for pattern in patterns:
             for file in self._expand(pattern):
                 value = self.props(file).get(prop)
-                if value:
+                if value and not (skip_placeholders and is_placeholder(value)):
                     return value
 
         return None
 
-    def find_chain(self, chain: Sequence[Tuple[str, Sequence[str]]]) -> Optional[str]:
+    def find_chain(
+        self, chain: Sequence[Tuple[str, Sequence[str]]], skip_placeholders: bool = True
+    ) -> Optional[str]:
         """Walk a list of (property, patterns) candidates until one resolves."""
         for prop, patterns in chain:
-            value = self.find(prop, patterns)
+            value = self.find(prop, patterns, skip_placeholders)
             if value:
                 return value
 
@@ -536,7 +566,30 @@ def _codename_from_fingerprint(fingerprint: str) -> str:
     if len(parts) < 3:
         return ""
 
-    return parts[2].split(":")[0]
+    codename = parts[2].split(":")[0]
+
+    return "" if is_placeholder(codename) else codename
+
+
+def _resolve_codename(store: PropStore, fingerprint: str) -> str:
+    """Resolve the device codename, falling back to the build's own name.
+
+    Reference firmware often leaves every ``ro.product.*`` device property a
+    placeholder while still naming the device in ``ro.build.product``, which is
+    why that is consulted before giving up on the fingerprint.
+    """
+    codename = store.find_chain(_CODENAME_CHAIN)
+    if codename:
+        return codename
+
+    # ro.build.fota.version prefixes the codename to a hyphenated build tag.
+    fota = store.find("ro.build.fota.version", _SYSTEM_ANY)
+    if fota:
+        return fota.split("-")[0]
+
+    return store.find("ro.build.product", _VENDOR_SYSTEM_ANY) or _codename_from_fingerprint(
+        fingerprint
+    )
 
 
 def _resolve_description(description: str, info: "DeviceInfo") -> str:
@@ -557,6 +610,12 @@ def _resolve_description(description: str, info: "DeviceInfo") -> str:
 
     if not rebuilt:
         return description
+
+    # A description opening with a placeholder, such as "Unknown-user", names the
+    # build but not the device. The resolved flavor is the better identifier.
+    leading = description.split(maxsplit=1)[0].split("-")[0]
+    if is_placeholder(leading) and info.flavor and not is_placeholder(info.flavor.split("-")[0]):
+        return rebuilt
 
     # A usable description names the build, through either of its identifiers.
     if any(part and part in description for part in (info.id, info.incremental)):
@@ -603,15 +662,14 @@ def extract_device_info(path: Path) -> DeviceInfo:
     info.manufacturer = store.find_chain(_MANUFACTURER_CHAIN) or ""
     info.fingerprint = store.find_chain(_FINGERPRINT_CHAIN) or ""
 
-    info.codename = store.find_chain(_CODENAME_CHAIN) or _codename_from_fingerprint(
-        info.fingerprint
-    )
+    info.codename = _resolve_codename(store, info.fingerprint)
 
     brand = store.find_chain(_BRAND_CHAIN) or ""
     if not brand or brand == "OPPO":
         brand = store.find_chain(_BRAND_EUCLID_CHAIN) or brand
     if not brand and info.fingerprint:
-        brand = info.fingerprint.split("/")[0]
+        candidate = info.fingerprint.split("/")[0]
+        brand = "" if is_placeholder(candidate) else candidate
     info.brand = brand or info.manufacturer
 
     info.description = _resolve_description(store.find_chain(_DESCRIPTION_CHAIN) or "", info)
@@ -622,6 +680,15 @@ def extract_device_info(path: Path) -> DeviceInfo:
 
     info.security_patch = store.find_anywhere("ro.build.version.security_patch") or ""
     info.model = store.find_anywhere("ro.product.model") or ""
+
+    if not info.manufacturer:
+        info.manufacturer = info.brand
+
+    # Reference firmware can leave every brand property a placeholder. The
+    # unfiltered manufacturer still names who built it, which keeps the
+    # repository name stable and distinct from other unbranded devices.
+    if not info.brand:
+        info.brand = store.find_chain(_MANUFACTURER_CHAIN, skip_placeholders=False) or "unknown"
 
     if not info.manufacturer:
         info.manufacturer = info.brand
