@@ -9,8 +9,6 @@ from sebaubuntu_libs.libstring import removesuffix
 from shutil import move
 from typing import List
 
-from dumpyara.utils.raw_image import get_raw_image
-
 (
     FILESYSTEM,
     BOOTIMAGE,
@@ -25,6 +23,7 @@ PARTITIONS = {
     ## AOSP
     "boot": BOOTIMAGE,
     "boot-debug": BOOTIMAGE,
+    "dtb": RAW,
     "dtbo": RAW,
     "init_boot": BOOTIMAGE,
     "recovery": BOOTIMAGE,
@@ -53,6 +52,7 @@ PARTITIONS = {
     ## SoC vendor/OEM/ODM
     "cust": FILESYSTEM,
     "factory": FILESYSTEM,
+    "hw_product": FILESYSTEM,
     "india": FILESYSTEM,
     "mi_ext": FILESYSTEM,
     "modem": FILESYSTEM,
@@ -71,7 +71,9 @@ PARTITIONS = {
     "my_region": FILESYSTEM,
     "my_stock": FILESYSTEM,
     "my_version": FILESYSTEM,
+    "nt_log": FILESYSTEM,
     "odm_ext": FILESYSTEM,
+    "odmko": FILESYSTEM,
     "oppo_product": FILESYSTEM,
     "opproduct": FILESYSTEM,
     "preas": FILESYSTEM,
@@ -81,6 +83,7 @@ PARTITIONS = {
     "product_h": FILESYSTEM,
     "radio": FILESYSTEM,
     "reserve": FILESYSTEM,
+    "socko": FILESYSTEM,
     "special_preload": FILESYSTEM,
     "systemex": FILESYSTEM,
     "xrom": FILESYSTEM,
@@ -90,13 +93,52 @@ PARTITIONS = {
 ALTERNATIVE_PARTITION_NAMES = {
     "boot-verified": "boot",
     "dtbo-verified": "dtbo",
+    "recovery-verified": "recovery",
     "NON-HLOS": "modem",
 }
+
+
+# Extensions a partition image is shipped with.
+PARTITION_IMAGE_EXTENSIONS = (
+    "",
+    ".bin",
+    ".ext4",
+    ".image",
+    ".img",
+    ".img.ext4",
+    ".mbn",
+    ".raw",
+    ".raw.img",
+)
+
+# Characters OEMs place between the build name and the partition name.
+_PREFIX_SEPARATORS = ("-", "_", ".")
 
 
 def get_partition_name(partition_name: str):
     """Get the unaliased partition name."""
     return ALTERNATIVE_PARTITION_NAMES.get(partition_name, partition_name)
+
+
+def resolve_partition_name(filename: str):
+    """Return the partition an image filename belongs to, if any.
+
+    Several vendors, notably FIH and MediaTek ones, prefix every image with the
+    build name, so ``system.img`` ships as ``NE1-0-5120-00WW-system.img``. The
+    longest partition wins, which keeps ``vendor_boot`` from resolving to
+    ``boot``.
+    """
+    for partition in sorted(get_partition_names_with_alias(), key=len, reverse=True):
+        for extension in PARTITION_IMAGE_EXTENSIONS:
+            candidate = f"{partition}{extension}"
+
+            if filename == candidate:
+                return partition
+
+            if any(filename.endswith(f"{sep}{candidate}") for sep in _PREFIX_SEPARATORS):
+                return partition
+
+    return None
 
 
 def get_partition_names():
@@ -121,14 +163,6 @@ def get_partition_names_with_ab():
         partitions.append(f"{partition}_b")
 
     return partitions
-
-
-def prepare_raw_images(files_path: Path, raw_images_path: Path):
-    """Prepare raw images for 7z extraction."""
-    for partition_name in get_partition_names_with_ab():
-        partition_output = raw_images_path / f"{partition_name}.img"
-
-        get_raw_image(partition_name, files_path, partition_output)
 
 
 def fix_aliases(images_path: Path):

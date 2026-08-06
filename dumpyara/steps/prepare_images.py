@@ -16,9 +16,18 @@ from dumpyara.utils.multipartitions import MULTIPARTITIONS
 from dumpyara.utils.partitions import (
     correct_ab_filenames,
     fix_aliases,
-    prepare_raw_images,
+    get_partition_names_with_ab,
 )
+from dumpyara.utils.raw_image import get_raw_image
 from dumpyara.utils.sparsed_images import prepare_sparsed_images
+
+
+def prepare_raw_images(files_path: Path, raw_images_path: Path):
+    """Prepare raw images for 7z extraction."""
+    for partition_name in get_partition_names_with_ab():
+        partition_output = raw_images_path / f"{partition_name}.img"
+
+        get_raw_image(partition_name, files_path, partition_output)
 
 
 def prepare_images(extracted_archive_path: Path, raw_images_path: Path):

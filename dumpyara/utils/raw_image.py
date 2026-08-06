@@ -12,6 +12,8 @@ from sebaubuntu_libs.liblogging import LOGD, LOGI
 from shutil import copyfile, move, which
 from subprocess import STDOUT, check_output
 
+from dumpyara.utils.partitions import resolve_partition_name
+
 SIMG2IMG_EXECUTABLE = which("simg2img") or "simg2img"
 
 try:
@@ -60,11 +62,8 @@ def get_raw_image(partition: str, files_path: Path, output_image_path: Path):
 
         lz4_image.unlink()
 
-    for image_name in possible_image_names:
-        image_path = files_path / image_name
-        if not image_path.is_file():
-            continue
-
+    def take_image(image_path: Path):
+        """Unsparse the image if needed and copy it to the output path."""
         try:
             if firmware_parsers is not None:
                 firmware_parsers.sparse_to_raw(str(image_path), str(unsparsed_image))
@@ -74,7 +73,6 @@ def get_raw_image(partition: str, files_path: Path, output_image_path: Path):
                 )
         except Exception:
             LOGD(f"Failed to unsparse {image_path.name}, should be a raw image")
-            pass
         else:
             move(unsparsed_image, image_path)
 
@@ -83,6 +81,26 @@ def get_raw_image(partition: str, files_path: Path, output_image_path: Path):
 
         LOGI(f"Copying {image_path.name}")
         copyfile(image_path, output_image_path, follow_symlinks=True)
+
+    for image_name in possible_image_names:
+        image_path = files_path / image_name
+        if not image_path.is_file():
+            continue
+
+        take_image(image_path)
+        return True
+
+    # Some vendors prefix every image with the build name, so fall back to
+    # resolving the partition from the filename.
+    for image_path in sorted(files_path.iterdir()):
+        if not image_path.is_file():
+            continue
+
+        if resolve_partition_name(image_path.name) != partition:
+            continue
+
+        LOGI(f"Found {partition} as {image_path.name}")
+        take_image(image_path)
         return True
 
     LOGD(f"Partition {partition} not found")
