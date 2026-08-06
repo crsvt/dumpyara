@@ -10,6 +10,7 @@ from sebaubuntu_libs.liblogging import LOGE, LOGI, setup_logging
 from tempfile import TemporaryDirectory
 
 from dumpyara.dumpyara import dumpyara
+from dumpyara.lib.libpayload import PayloadError
 from dumpyara.steps.push import DEFAULT_ORG, PushError, push_dump
 from dumpyara.utils.download import download_file, is_url
 from dumpyara.utils.shutil import setup_shutil_formats
@@ -62,7 +63,11 @@ def main():
 
         output = args.output if args.output else Path.cwd() / file.stem
 
-        info = dumpyara(file, output, args.debug)
+        try:
+            info = dumpyara(file, output, args.debug)
+        except (PayloadError, RuntimeError) as error:
+            LOGE(f"Could not dump {file.name}: {error}")
+            return 1
 
     print(f"\nDone! You can find the dump in {output}")
 

@@ -13,7 +13,7 @@ from dumpyara.utils.files import rmtree_recursive
 from dumpyara.utils.props import DeviceInfo
 from dumpyara.steps.extract_archive import extract_archive
 from dumpyara.steps.extract_images import extract_images
-from dumpyara.steps.generate_info import generate_info
+from dumpyara.steps.generate_info import TEMPORARY_DIRECTORIES, generate_info
 from dumpyara.steps.prepare_images import prepare_images
 
 _HAS_FIRMWARE_PARSERS = find_spec("firmware_parsers") is not None
@@ -31,9 +31,9 @@ if not _HAS_FIRMWARE_PARSERS:
 def dumpyara(file: Path, output_path: Path, debug: bool = False) -> DeviceInfo:
     """Dump an Android firmware and return the device information it carries."""
 
-    # Temporary directories
-    extracted_archive_path = output_path / "temp_extracted_archive"
-    raw_images_path = output_path / "temp_raw_images"
+    # Temporary directories, excluded from the dump's own file listing
+    extracted_archive_path = output_path / TEMPORARY_DIRECTORIES[0]
+    raw_images_path = output_path / TEMPORARY_DIRECTORIES[1]
 
     # First, check if the necessary tools are installed
     for package, tools in REQUIRED_TOOLS.items():
@@ -61,9 +61,14 @@ def dumpyara(file: Path, output_path: Path, debug: bool = False) -> DeviceInfo:
         LOGI("Step 3 - Extracting partitions")
         extract_images(raw_images_path, output_path)
 
-        # Make sure system folder exists and it's not empty
-        assert (output_path / "system").exists(), "System folder doesn't exist"
-        assert len(list((output_path / "system").iterdir())) > 0, "System folder is empty"
+        # A dump without a system partition is not usable, and the cause is
+        # almost always an unrecognised or unsupported firmware layout.
+        system_path = output_path / "system"
+        if not system_path.is_dir() or not any(system_path.iterdir()):
+            raise RuntimeError(
+                "no system partition was extracted, so this firmware layout is not "
+                "supported. Re-run with --debug to keep the intermediate files"
+            )
 
         LOGI("Step 4 - Generating dump information")
         return generate_info(output_path)

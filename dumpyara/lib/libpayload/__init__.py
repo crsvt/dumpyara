@@ -115,11 +115,35 @@ def parse_payload(payload_f, partition, out_f):
             )
 
 
+class IncrementalPayloadError(PayloadError):
+    """Raised when a payload only carries the difference between two builds."""
+
+
+def is_incremental(manifest):
+    """Return whether a payload only carries the difference between two builds.
+
+    An incremental payload records the partition it diffs against, and its
+    operations reference blocks of that source partition, so the full image
+    cannot be reconstructed from the payload alone.
+    """
+    return any(
+        partition.HasField("old_partition_info") and partition.old_partition_info.size
+        for partition in manifest.partitions
+    )
+
+
 def extract_android_ota_payload(filename: Path, output_dir: Path):
     payload_file = open(filename, "rb")
 
     payload = Payload(payload_file)
     payload.Init()
+
+    if is_incremental(payload.manifest):
+        raise IncrementalPayloadError(
+            "this is an incremental OTA: it only contains the changes relative to a "
+            "previous build, so its partitions cannot be reconstructed on their own. "
+            "Dump the matching full OTA instead"
+        )
 
     for p in payload.manifest.partitions:
         name = f"{p.partition_name}.img"
