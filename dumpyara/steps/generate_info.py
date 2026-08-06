@@ -26,6 +26,15 @@ from dumpyara.utils.props import DeviceInfo, extract_device_info
 
 AOSPDTGEN = "aospdtgen"
 
+# Working directories created inside the dump while it is being built. They are
+# removed once the dump is complete, so they must never describe its contents.
+TEMPORARY_DIRECTORIES = ("temp_extracted_archive", "temp_raw_images")
+
+# Files describing the dump rather than belonging to it. Excluding them by name
+# keeps the listing identical whether or not one is already present, so the
+# step can be re-run over a finished dump.
+GENERATED_FILES = ("all_files.txt", "README.md")
+
 # Images whose device trees are worth decompiling.
 _DTB_SOURCES = ("boot", "vendor_boot", "vendor_kernel_boot", "dtbo")
 
@@ -143,11 +152,13 @@ def generate_all_files(output_path: Path):
     """Write the sorted listing of every file in the dump."""
     LOGI("Generating all_files.txt")
 
+    excluded_directories = (".git", *TEMPORARY_DIRECTORIES)
+
     files_list = sorted(
         (
             file
             for file in get_recursive_files_list(output_path, relative=True)
-            if file.parts[0] != ".git" and file.name != "all_files.txt"
+            if file.parts[0] not in excluded_directories and str(file) not in GENERATED_FILES
         ),
         key=strcoll_files_key,
     )
