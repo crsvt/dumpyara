@@ -10,8 +10,9 @@ This step publishes the dump to a GitHub organization.
 
 from base64 import b64decode
 from json import dumps, loads
-from os import environ
+from os import environ, walk
 from pathlib import Path
+from stat import S_IRUSR, S_IWUSR, S_IXUSR
 from sebaubuntu_libs.liblogging import LOGI, LOGW
 from subprocess import CalledProcessError, DEVNULL, PIPE, run
 from time import sleep
@@ -316,6 +317,50 @@ def write_gitignore(output_path: Path):
         LOGW(f"Excluding {len(excluded)} file(s) above {MAX_FILE_SIZE // (1024 * 1024)} MiB")
 
 
+def ensure_readable(output_path: Path) -> int:
+    """Give the owner read access to everything in the dump.
+
+    An extracted Android filesystem keeps the modes it had on the device, and
+    files such as ``system/etc/fs_config_dirs`` ship unreadable, which makes git
+    refuse to index them and abort the whole commit. Git only records the
+    executable bit, so widening owner permissions does not change what is
+    published.
+    """
+    widened = 0
+
+    for directory, subdirectories, files in walk(output_path):
+        root = Path(directory)
+
+        # Directories are widened before descending so that walk can enter them.
+        for name in subdirectories:
+            widened += _widen(root / name, S_IRUSR | S_IWUSR | S_IXUSR)
+
+        for name in files:
+            widened += _widen(root / name, S_IRUSR | S_IWUSR)
+
+    if widened:
+        LOGI(f"Made {widened} unreadable path(s) readable so they can be committed")
+
+    return widened
+
+
+def _widen(path: Path, wanted: int) -> int:
+    """Add the wanted permission bits to a path, leaving the rest untouched."""
+    try:
+        if path.is_symlink():
+            return 0
+
+        mode = path.stat().st_mode
+        if mode & wanted == wanted:
+            return 0
+
+        path.chmod(mode | wanted)
+    except OSError:
+        return 0
+
+    return 1
+
+
 def _has_staged_changes(path: Path) -> bool:
     return bool(_git(["diff", "--cached", "--name-only"], path))
 
@@ -393,6 +438,7 @@ def push_dump(
 
     LOGI(f"Publishing to {org}/{repo} on branch {branch}")
 
+    ensure_readable(output_path)
     write_gitignore(output_path)
 
     if not (output_path / ".git").is_dir():
