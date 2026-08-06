@@ -312,6 +312,25 @@ _DESCRIPTION_CHAIN = (
 
 _AB_CHAIN = (("ro.build.ab_update", _VENDOR_SYSTEM_ANY),)
 
+# Vendors ship property files such as vendor/pro.build.prop, so the name is
+# matched loosely rather than anchored to a "build" prefix.
+_ANY_ODM = ("odm/etc/*build*.prop", "vendor/odm/etc/*build*.prop")
+_ANY_VENDOR = ("vendor/*build*.prop",)
+_ANY_PRODUCT = ("product/*build*.prop", "product/etc/*build*.prop")
+
+# Android 10 split the product properties per partition. The odm and vendor
+# copies name the actual device, while the system copy of a GSI-style build
+# carries something generic like "qssi system image for arm64", so it is
+# consulted only once the device-specific ones are exhausted.
+_MODEL_CHAIN = (
+    ("ro.product.model", _VENDOR_SYSTEM_ANY),
+    ("ro.product.odm.model", _ANY_ODM + _ANY_VENDOR),
+    ("ro.product.vendor.model", _ANY_VENDOR),
+    ("ro.product.product.model", _ANY_PRODUCT),
+    ("ro.product.system_ext.model", ("system_ext/*build*.prop",)),
+    ("ro.product.system.model", _SYSTEM_ANY),
+)
+
 # Version properties that uniquely identify an AOSP-derived custom ROM.
 CUSTOM_ROM_PROPS: Tuple[Tuple[str, str], ...] = (
     ("ro.lineage.version", "LineageOS"),
@@ -679,7 +698,7 @@ def extract_device_info(path: Path) -> DeviceInfo:
     info.rom_type, info.rom_name, info.rom_version = _detect_rom(store, info.tags, info.flavor)
 
     info.security_patch = store.find_anywhere("ro.build.version.security_patch") or ""
-    info.model = store.find_anywhere("ro.product.model") or ""
+    info.model = store.find_chain(_MODEL_CHAIN) or ""
 
     if not info.manufacturer:
         info.manufacturer = info.brand
