@@ -539,6 +539,32 @@ def _codename_from_fingerprint(fingerprint: str) -> str:
     return parts[2].split(":")[0]
 
 
+def _resolve_description(description: str, info: "DeviceInfo") -> str:
+    """Return a description that identifies the build the dump came from.
+
+    Some vendors set a bare version string such as ``V029`` as the build
+    description. That neither says which build it is nor stays unique across
+    releases, so it is rebuilt from the individually resolved properties, which
+    each have their own fallback chain and are more reliable than a single
+    vendor-maintained string.
+    """
+    rebuilt = " ".join(
+        part for part in (info.flavor, info.release, info.id, info.incremental, info.tags) if part
+    )
+
+    if not description:
+        return rebuilt
+
+    if not rebuilt:
+        return description
+
+    # A usable description names the build, through either of its identifiers.
+    if any(part and part in description for part in (info.id, info.incremental)):
+        return description
+
+    return rebuilt
+
+
 def _detect_rom(store: PropStore, tags: str, flavor: str) -> Tuple[str, str, str]:
     """Identify whether the dump is a stock or custom ROM.
 
@@ -588,13 +614,7 @@ def extract_device_info(path: Path) -> DeviceInfo:
         brand = info.fingerprint.split("/")[0]
     info.brand = brand or info.manufacturer
 
-    info.description = store.find_chain(_DESCRIPTION_CHAIN) or ""
-    if not info.description:
-        info.description = " ".join(
-            part
-            for part in (info.flavor, info.release, info.id, info.incremental, info.tags)
-            if part
-        )
+    info.description = _resolve_description(store.find_chain(_DESCRIPTION_CHAIN) or "", info)
 
     info.is_ab = (store.find_chain(_AB_CHAIN) or "false").lower() == "true"
 
