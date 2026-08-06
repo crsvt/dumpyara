@@ -8,12 +8,14 @@ Step 5.
 This step publishes the dump to a GitHub organization.
 """
 
+from base64 import b64decode
 from json import dumps, loads
 from os import environ
 from pathlib import Path
 from sebaubuntu_libs.liblogging import LOGI, LOGW
 from subprocess import CalledProcessError, DEVNULL, PIPE, run
-from typing import List, Optional, Sequence
+from time import sleep
+from typing import List, Optional, Sequence, Tuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
@@ -46,6 +48,19 @@ COMMIT_STAGES = (
 )
 
 _API_TIMEOUT = 30
+
+# Git defaults to a 1 MiB post buffer, which sends a pack with chunked transfer
+# encoding. GitHub answers a dump-sized chunked upload with a 408, so the buffer
+# is raised to send the pack in one request, and the low speed settings let a
+# slow but progressing upload continue instead of being cut off.
+PUSH_CONFIG = {
+    "http.postBuffer": str(512 * 1024 * 1024),
+    "http.lowSpeedLimit": "1000",
+    "http.lowSpeedTime": "600",
+}
+
+PUSH_ATTEMPTS = 3
+PUSH_RETRY_DELAY = 5
 
 
 class PushError(Exception):
@@ -194,6 +209,77 @@ def set_topics(org: str, repo: str, topics: List[str], token: str):
     LOGI(f"Topics: {', '.join(merged)}")
 
 
+def _release_key(release: str) -> Tuple[int, int, int, int]:
+    """Return a comparable key for an Android release such as ``6.0``."""
+    parts = [int(part) if part.isdigit() else 0 for part in release.split(".")]
+    parts = (parts + [0, 0, 0, 0])[:4]
+
+    return (parts[0], parts[1], parts[2], parts[3])
+
+
+def _build_key(release: str, security_patch: str, incremental: str):
+    """Order builds of one device, newest last."""
+    return (_release_key(release), security_patch, incremental)
+
+
+def _remote_build_key(org: str, repo: str, branch: str, token: str):
+    """Return the build key recorded in a branch's README.md, if it has one."""
+    url = f"{GITHUB_API}/repos/{org}/{repo}/contents/README.md?ref={quote(branch)}"
+
+    response = _api_request(url, token)
+    if not response or "content" not in response:
+        return None
+
+    text = b64decode(response["content"]).decode("UTF-8", errors="ignore")
+
+    fields = {}
+    for line in text.splitlines():
+        if not line.startswith("- "):
+            continue
+
+        key, separator, value = line[2:].partition(":")
+        if separator:
+            fields[key.strip()] = value.strip()
+
+    if "release" not in fields:
+        return None
+
+    return _build_key(
+        fields.get("release", ""),
+        fields.get("security_patch", ""),
+        fields.get("incremental", ""),
+    )
+
+
+def update_default_branch(org: str, repo: str, branch: str, info: DeviceInfo, token: str):
+    """Point the repository at its newest build.
+
+    A repository accumulates every build dumped for the device, and GitHub keeps
+    whichever branch was pushed first as the default. Whoever opens the
+    repository should land on the newest firmware, not the oldest.
+    """
+    repository = _api_request(f"{GITHUB_API}/repos/{org}/{repo}", token) or {}
+    default = repository.get("default_branch")
+
+    if not default or default == branch:
+        return
+
+    current = _remote_build_key(org, repo, default, token)
+    ours = _build_key(info.release, info.security_patch, info.incremental)
+
+    if current is not None and ours < current:
+        LOGI(f"Keeping {default} as the default branch, it is newer")
+        return
+
+    if _api_request(
+        f"{GITHUB_API}/repos/{org}/{repo}", token, "PATCH", {"default_branch": branch}
+    ) is None:
+        LOGW(f"Failed to make {branch} the default branch")
+        return
+
+    LOGI(f"Default branch is now {branch}")
+
+
 def already_dumped(org: str, repo: str, branch: str, token: str) -> bool:
     """Return whether this exact build has already been published.
 
@@ -233,6 +319,27 @@ def _has_staged_changes(path: Path) -> bool:
     return bool(_git(["diff", "--cached", "--name-only"], path))
 
 
+def push_branch(path: Path, branch: str):
+    """Push the branch, retrying because large uploads time out readily.
+
+    A dump is far larger than a normal push, and GitHub answers an upload that
+    takes too long with a 408. Each attempt resumes from what the remote
+    already has, so a retry transfers only what is still missing.
+    """
+    for attempt in range(1, PUSH_ATTEMPTS + 1):
+        try:
+            _git(["push", "origin", branch], path)
+            return
+        except CalledProcessError as error:
+            reason = (error.stderr or "").strip().splitlines()[-1:] or ["unknown error"]
+
+            if attempt == PUSH_ATTEMPTS:
+                raise PushError(f"Failed to push {branch}: {reason[0]}") from error
+
+            LOGW(f"Push attempt {attempt}/{PUSH_ATTEMPTS} failed: {reason[0]}")
+            sleep(PUSH_RETRY_DELAY * attempt)
+
+
 def _commit_and_push(path: Path, message: str, branch: str, push: bool) -> bool:
     """Commit whatever is staged and push it. Returns whether a commit was made."""
     if not _has_staged_changes(path):
@@ -242,10 +349,7 @@ def _commit_and_push(path: Path, message: str, branch: str, push: bool) -> bool:
 
     if push:
         LOGI(f"Pushing: {message}")
-        try:
-            _git(["push", "origin", branch], path)
-        except CalledProcessError as error:
-            raise PushError(f"Failed to push {branch}: {error.stderr.strip()}") from error
+        push_branch(path, branch)
 
     return True
 
@@ -268,7 +372,16 @@ def push_dump(
             "or configure a git credential helper for github.com."
         )
 
-    if token and already_dumped(org, repo, branch, token):
+    # A dump that already carries commits is an interrupted push being resumed,
+    # not a duplicate: all_files.txt lands in the first commit, so the remote
+    # branch looks complete long before the dump actually is.
+    resuming = (output_path / ".git").is_dir() and _git(
+        ["rev-parse", "--verify", "--quiet", "HEAD"], output_path, check=False
+    )
+
+    if resuming:
+        LOGI(f"Resuming an interrupted push of {branch}")
+    elif token and already_dumped(org, repo, branch, token):
         raise PushError(f"{org}/{repo} already carries branch {branch}")
 
     LOGI(f"Publishing to {org}/{repo} on branch {branch}")
@@ -277,6 +390,9 @@ def push_dump(
 
     if not (output_path / ".git").is_dir():
         _git(["init", "-q"], output_path)
+
+    for key, value in PUSH_CONFIG.items():
+        _git(["config", key, value], output_path)
 
     # The committer identity is intentionally left to the user's git config.
     _git(["checkout", "-q", "-B", branch], output_path)
@@ -290,6 +406,11 @@ def push_dump(
     if token and not dry_run:
         create_repository(org, repo, info, token)
         set_topics(org, repo, info.topics, token)
+
+    # Commits made before the interruption still need to reach the remote.
+    if resuming and not dry_run:
+        LOGI("Pushing the commits left over from the interrupted run")
+        push_branch(output_path, branch)
 
     # Stage everything once, then peel off the large directories so the first
     # commit carries only the small files.
@@ -312,7 +433,10 @@ def push_dump(
         if _commit_and_push(output_path, message, branch, push=not dry_run):
             committed += 1
 
-    if not committed:
+    if not committed and not resuming:
         raise PushError("Nothing to commit")
+
+    if token and not dry_run:
+        update_default_branch(org, repo, branch, info, token)
 
     return f"https://github.com/{org}/{repo}/tree/{branch}"
