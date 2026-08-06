@@ -209,11 +209,16 @@ def already_dumped(org: str, repo: str, branch: str, token: str) -> bool:
 
 
 def write_gitignore(output_path: Path):
-    """Exclude files GitHub would reject, plus blobs that must not be shared."""
+    """Exclude files GitHub would reject, plus blobs that must not be shared.
+
+    Sizes are read with lstat so that the dangling symlinks Android ramdisks are
+    full of, such as ``charger -> /sbin/healthd``, are measured as the links
+    they are instead of being followed to a target that does not exist here.
+    """
     excluded = sorted(
         str(file.relative_to(output_path))
         for file in get_recursive_files_list(output_path)
-        if file.stat().st_size > MAX_FILE_SIZE
+        if file.lstat().st_size > MAX_FILE_SIZE
     )
 
     lines = list(EXCLUDED_PATTERNS) + excluded
