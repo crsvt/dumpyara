@@ -304,9 +304,11 @@ def write_gitignore(output_path: Path):
     they are instead of being followed to a target that does not exist here.
     """
     excluded = sorted(
-        str(file.relative_to(output_path))
-        for file in get_recursive_files_list(output_path)
-        if file.lstat().st_size > MAX_FILE_SIZE
+        str(path)
+        for path in (
+            file.relative_to(output_path) for file in get_recursive_files_list(output_path)
+        )
+        if path.parts[0] != ".git" and (output_path / path).lstat().st_size > MAX_FILE_SIZE
     )
 
     lines = list(EXCLUDED_PATTERNS) + excluded
@@ -330,6 +332,10 @@ def ensure_readable(output_path: Path) -> int:
 
     for directory, subdirectories, files in walk(output_path):
         root = Path(directory)
+
+        # The repository's own object store is git's to manage.
+        if root == output_path and ".git" in subdirectories:
+            subdirectories.remove(".git")
 
         # Directories are widened before descending so that walk can enter them.
         for name in subdirectories:
