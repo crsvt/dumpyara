@@ -12,6 +12,7 @@ from base64 import b64decode
 from json import dumps, loads
 from os import environ, walk
 from pathlib import Path
+from shutil import which
 from stat import S_IRUSR, S_IWUSR, S_IXUSR
 from sebaubuntu_libs.liblogging import LOGI, LOGW
 from subprocess import CalledProcessError, DEVNULL, PIPE, run
@@ -28,8 +29,11 @@ GITHUB_API = "https://api.github.com"
 
 DEFAULT_ORG = "Firmware-Dumper"
 
-# GitHub rejects any single file above 100 MiB, so larger files are excluded.
+# GitHub rejects any single blob above 100 MiB on a normal push, so anything
+# larger is stored in Git LFS instead.
 MAX_FILE_SIZE = 97 * 1024 * 1024
+
+GIT_LFS_EXECUTABLE = "git-lfs"
 
 # Proprietary blobs that must not be republished.
 EXCLUDED_PATTERNS = ("*sensetime*", "*.lic")
@@ -296,14 +300,14 @@ def already_dumped(org: str, repo: str, branch: str, token: str) -> bool:
     return _api_request(url, token) is not None
 
 
-def write_gitignore(output_path: Path):
-    """Exclude files GitHub would reject, plus blobs that must not be shared.
+def find_oversized_files(output_path: Path) -> List[str]:
+    """Return the dump files GitHub would reject on a normal push.
 
     Sizes are read with lstat so that the dangling symlinks Android ramdisks are
     full of, such as ``charger -> /sbin/healthd``, are measured as the links
     they are instead of being followed to a target that does not exist here.
     """
-    excluded = sorted(
+    return sorted(
         str(path)
         for path in (
             file.relative_to(output_path) for file in get_recursive_files_list(output_path)
@@ -311,7 +315,31 @@ def write_gitignore(output_path: Path):
         if path.parts[0] != ".git" and (output_path / path).lstat().st_size > MAX_FILE_SIZE
     )
 
-    lines = list(EXCLUDED_PATTERNS) + excluded
+
+def enable_lfs(output_path: Path, oversized: List[str]) -> bool:
+    """Store the oversized files in Git LFS so the dump stays complete.
+
+    Only the specific files that exceed the limit are tracked, rather than a
+    pattern such as ``*.apk``, so that the many small files sharing their
+    extension continue to be stored normally.
+    """
+    if not oversized or not which(GIT_LFS_EXECUTABLE):
+        return False
+
+    _git(["lfs", "install", "--local"], output_path)
+
+    # Patterns are quoted so that a path containing spaces stays a single one.
+    attributes = "\n".join(f'"{path}" filter=lfs diff=lfs merge=lfs -text' for path in oversized)
+    (output_path / ".gitattributes").write_text(attributes + "\n", encoding="UTF-8")
+
+    LOGI(f"Tracking {len(oversized)} file(s) above {MAX_FILE_SIZE // (1024 * 1024)} MiB in LFS")
+
+    return True
+
+
+def write_gitignore(output_path: Path, excluded: Sequence[str] = ()):
+    """Exclude blobs that must not be shared, and anything that cannot be stored."""
+    lines = list(EXCLUDED_PATTERNS) + list(excluded)
 
     (output_path / ".gitignore").write_text("\n".join(lines) + "\n", encoding="UTF-8")
 
@@ -445,10 +473,14 @@ def push_dump(
     LOGI(f"Publishing to {org}/{repo} on branch {branch}")
 
     ensure_readable(output_path)
-    write_gitignore(output_path)
 
     if not (output_path / ".git").is_dir():
         _git(["init", "-q"], output_path)
+
+    # Files above GitHub's blob limit go to LFS, and are only dropped from the
+    # dump when LFS is unavailable.
+    oversized = find_oversized_files(output_path)
+    write_gitignore(output_path, () if enable_lfs(output_path, oversized) else oversized)
 
     for key, value in PUSH_CONFIG.items():
         _git(["config", key, value], output_path)
