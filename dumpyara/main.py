@@ -32,6 +32,11 @@ def main():
     )
     parser.add_argument("--token", default=None, help="GitHub token used to publish the dump")
     parser.add_argument(
+        "--repo",
+        default=None,
+        help="repository name to publish to, overriding the one derived from the dump",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="prepare the commits without creating the repository or pushing",
@@ -75,7 +80,7 @@ def main():
         return 0
 
     try:
-        url = push_dump(output, info, args.org, args.token, args.dry_run)
+        url = push_dump(output, info, args.org, args.token, args.dry_run, args.repo)
     except PushError as error:
         LOGE(str(error))
         return 1

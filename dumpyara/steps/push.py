@@ -271,9 +271,10 @@ def update_default_branch(org: str, repo: str, branch: str, info: DeviceInfo, to
         LOGI(f"Keeping {default} as the default branch, it is newer")
         return
 
-    if _api_request(
-        f"{GITHUB_API}/repos/{org}/{repo}", token, "PATCH", {"default_branch": branch}
-    ) is None:
+    if (
+        _api_request(f"{GITHUB_API}/repos/{org}/{repo}", token, "PATCH", {"default_branch": branch})
+        is None
+    ):
         LOGW(f"Failed to make {branch} the default branch")
         return
 
@@ -360,9 +361,15 @@ def push_dump(
     org: str = DEFAULT_ORG,
     token: Optional[str] = None,
     dry_run: bool = False,
+    repo: Optional[str] = None,
 ) -> str:
-    """Publish the dump and return the URL of the resulting branch."""
-    repo = info.repo_name
+    """Publish the dump and return the URL of the resulting branch.
+
+    ``repo`` overrides the derived repository name, which is needed when
+    firmware does not declare a brand and successive builds of one device would
+    otherwise be filed apart.
+    """
+    repo = repo or info.repo_name
     branch = info.branch_name
 
     token = token or get_github_token(output_path)
