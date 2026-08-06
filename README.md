@@ -64,6 +64,18 @@ ShivamKumarJha, Tadi, TH779, Vachounet, zainarbani
 
 That work carries no licence, so it is credited here rather than relicensed.
 
+### DumprX
+
+The additional partition names and the `recovery-verified` alias come from
+[DumprX](https://github.com/DumprX/DumprX), which is GPL-3.0 licensed, by:
+
+Abhiram, Ahmed Harhash, althafvly, AndroiableDroid, ant, Antonino Scordino,
+Dakkshesh, Daniel Jacob Chittoor, deadman96385, Díwash, GhostMaster69-dev,
+HemanthJabalpuri, Hendra Manudinata, Kacper Skrzypek, kacskrz, linuxct,
+Michael Benedict, Mohd Faraz, Nolen Johnson, OneNormalUsername,
+Rokib Hasan Sagar, rokibhasansagar, Romashka Gene, Sagar Shah, Sakura桜,
+Sarthak Roy, Sean Hoyt, Sushrut1101, Vache
+
 ## License
 
 ```
