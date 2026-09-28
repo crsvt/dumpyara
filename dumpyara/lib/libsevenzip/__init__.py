@@ -4,6 +4,8 @@
 #
 """7zip wrapper."""
 
+from os import readlink, symlink, walk
+from pathlib import Path
 from sebaubuntu_libs.liblogging import LOGW
 from shutil import which
 from subprocess import STDOUT, check_output
@@ -44,3 +46,23 @@ def unpack_sevenzip(filename: str, work_dir: str):
         args.append("-snld")
 
     sevenzip(args)
+
+    restore_absolute_symlinks(work_dir)
+
+
+def restore_absolute_symlinks(work_dir: str):
+    # 7-zip extracts an absolute symlink as <work_dir>/<target>
+    prefixes = {f"{Path(work_dir)}/", f"{Path(work_dir).resolve()}/"}
+
+    for root, dirs, files in walk(work_dir):
+        for name in dirs + files:
+            path = Path(root) / name
+            if not path.is_symlink():
+                continue
+
+            target = readlink(path)
+            for prefix in prefixes:
+                if target.startswith(prefix):
+                    path.unlink()
+                    symlink(f"/{target[len(prefix):]}", path)
+                    break
